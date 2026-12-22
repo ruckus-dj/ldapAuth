@@ -16,9 +16,21 @@
 
 # Traefik ldapAuth Middleware
 
-Fork of [wiltonsr/ldapAuth](https://github.com/wiltonsr/ldapAuth) for reliable direct Bind under Traefik/Yaegi. [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
+Independent project based on [wiltonsr/ldapAuth](https://github.com/wiltonsr/ldapAuth) for reliable direct Bind under Traefik/Yaegi. [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
 
-The [Traefik catalog excludes forks](https://plugins.traefik.io/create). Do **not** configure this fork under `experimental.plugins`: the catalog returns 404. Instead, unpack a pinned GitHub release (including `vendor`) at `/plugins-local/src/github.com/ruckus-dj/ldapAuth` with the Traefik working directory set to `/`. Mount read-only and use static configuration:
+### Installation
+
+After the [Traefik catalog](https://plugins.traefik.io/) indexes the release, use this static configuration:
+
+```yaml
+experimental:
+  plugins:
+    ldapAuth:
+      moduleName: github.com/ruckus-dj/ldapAuth
+      version: v0.2.1
+```
+
+GitHub publication does not guarantee catalog availability. Verify the exact version in an isolated Traefik instance before rollout. While indexing is pending, unpack a pinned GitHub release (including `vendor`) at `/plugins-local/src/github.com/ruckus-dj/ldapAuth` with the Traefik working directory set to `/`. Mount read-only and use this alternative static configuration:
 
 ```yaml
 experimental:

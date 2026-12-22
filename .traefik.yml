@@ -1,9 +1,9 @@
-displayName: ldapAuth
+displayName: LDAP Auth with Bind Recovery
 type: middleware
 
 import: github.com/ruckus-dj/ldapAuth
 
-summary: "An open source Traefik Middleware that enables Authentication via LDAP in a similar way to Traefik Enterprise. \"You shall authenticate to the LDAP to pass\" - Gandalpher, the gopher"
+summary: "LDAP and LDAPS Basic authentication with synchronous direct Bind, bounded timeouts and one retry on transient failures."
 
 iconPath: imgs/gandalpher.png
 
@@ -11,9 +11,11 @@ bannerPath: imgs/gandalpher.png
 
 testData:
   Enabled: true
-  LogLevel: "DEBUG"
+  LogLevel: "ERROR"
   Attribute: "uid"
-  BaseDn: "dc=example,dc=org"
+  BaseDN: "dc=example,dc=org"
+  ConnectTimeoutMs: 3000
+  BindTimeoutMs: 5000
   ServerList:
-    - Url: "ldap://example.com"
-      Port: 389
+    - Url: "ldaps://ldap.example.org"
+      Port: 636

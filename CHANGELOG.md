@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.1
+
+- Publish standalone Traefik plugin metadata under `github.com/ruckus-dj/ldapAuth` with a distinct display name and direct Bind test configuration.
+- Document catalog installation after indexing and pinned local installation while indexing is pending. No runtime changes from v0.2.0.
+
 ## v0.2.0
 
 First release of the ruckus-dj fork based on wiltonsr/ldapAuth v0.1.12.
