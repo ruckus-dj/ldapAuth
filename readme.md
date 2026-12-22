@@ -18,15 +18,16 @@
 
 Fork of [wiltonsr/ldapAuth](https://github.com/wiltonsr/ldapAuth) for reliable direct Bind under Traefik/Yaegi. [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
 
+The [Traefik catalog excludes forks](https://plugins.traefik.io/create). Do **not** configure this fork under `experimental.plugins`: the catalog returns 404. Instead, unpack a pinned GitHub release (including `vendor`) at `/plugins-local/src/github.com/ruckus-dj/ldapAuth` with the Traefik working directory set to `/`. Mount read-only and use static configuration:
+
 ```yaml
 experimental:
-  plugins:
+  localPlugins:
     ldapAuth:
       moduleName: github.com/ruckus-dj/ldapAuth
-      version: v0.2.0
 ```
 
-Remote loading requires publication in the Traefik catalog. For local testing, use the same module path in `experimental.localPlugins` without a version and mount the release at `/plugins-local/src/github.com/ruckus-dj/ldapAuth`.
+Verified with Traefik 3.8.3 and [v0.2.0](https://github.com/ruckus-dj/ldapAuth/releases/tag/v0.2.0), commit `dda7289f22089ef00118823947ec0a6bc3cb765d`. Verify the commit before packaging; do not track a mutable branch at startup.
 
 `connectTimeoutMs` (3000) covers each dial including implicit TLS. `bindTimeoutMs` (5000) is an absolute socket deadline after connection, shared by StartTLS and subsequent operations on that socket. Zero selects defaults; explicit values must be 1–60000 ms. Multiple servers, search connections and one transient retry can extend total latency. Credentials are checked on each uncached request; use LDAPS with certificate verification. Direct Bind without StartTLS or groups uses a synchronous exchange; other modes still use go-ldap's dispatcher.
 

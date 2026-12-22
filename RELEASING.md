@@ -6,4 +6,4 @@ Use SemVer. While pre-1.0, bump minor for behavior changes and patch for backwar
 2. Run `go vet -mod=vendor ./...`, `go test -mod=vendor -race -count=3 ./...`, then `TRAEFIK=/absolute/path/to/traefik python3 integration/traefik.py` with OpenSSL and Traefik 3.8.3. The last test uses only loopback fixtures.
 3. Merge a green PR into this fork's main. Fast-forward your local main. Check the main workflow and `git status` before tagging.
 4. Run `git tag -a "$(cat VERSION)" -m "ldapAuth $(cat VERSION)"` and `git push origin "refs/tags/$(cat VERSION)"`. The tag workflow verifies the code and publishes GitHub release notes from the changelog.
-5. Confirm the release, tag commit and plugin catalog availability separately. Validate loading in an isolated Traefik before rollout. Roll back by restoring the prior module and version, not by retagging.
+5. Confirm the release and tag commit. The Traefik catalog excludes forks. Unpack the tagged archive and run the integration test from its root using localPlugins before rollout. Roll back by restoring the previous artifact and configuration, not by retagging.
