@@ -16,7 +16,7 @@ services:
       # https://github.com/traefik/traefik/pull/8224                                   #
       # "A plugin must be declared in the static configuration"                        #
       # https://doc.traefik.io/traefik-pilot/plugins/overview/#installing-plugins      #
-      - "--experimental.localPlugins.ldapAuth.moduleName=github.com/wiltonsr/ldapAuth" #
+      - "--experimental.localPlugins.ldapAuth.moduleName=github.com/ruckus-dj/ldapAuth" #
       # ===============================================================================#
       # Load ldapAuth Dynamic conf from file ==========================================#
       # https://doc.traefik.io/traefik/providers/file/#filename                        #
@@ -27,7 +27,7 @@ services:
       - "8080:8080"
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
-      - "../../ldapAuth:/plugins-local/src/github.com/wiltonsr/ldapAuth:ro"
+      - "../../ldapAuth:/plugins-local/src/github.com/ruckus-dj/ldapAuth:ro"
       - "./dynamic-conf/ldapAuth-conf.yml:/dynamic-conf/ldapAuth-conf.yml:ro"
 
   whoami:

@@ -1,5 +1,5 @@
 <p align="center">
-<img src="https://github.com/wiltonsr/ldapAuth/raw/main/imgs/gandalpher.png" alt="Gandalpher" title="Gandalpher" />
+<img src="https://github.com/ruckus-dj/ldapAuth/raw/main/imgs/gandalpher.png" alt="Gandalpher" title="Gandalpher" />
 <br>
 <em><b>"You shall authenticate to the LDAP to pass"</b> - Gandalpher, the gopher</em>
 </p>
@@ -7,14 +7,30 @@
 ---
 
 <h1 align="center">
-<img alt="GitHub" src="https://img.shields.io/github/license/wiltonsr/ldapAuth?color=blue">
-<img alt="GitHub release (latest by date including pre-releases)" src="https://img.shields.io/github/v/release/wiltonsr/ldapAuth?include_prereleases">
-<img alt="GitHub go.mod Go version" src="https://img.shields.io/github/go-mod/go-version/wiltonsr/ldapAuth">
-<img alt="GitHub issues" src="https://img.shields.io/github/issues/wiltonsr/ldapAuth">
-<img alt="GitHub last commit (branch)" src="https://img.shields.io/github/last-commit/wiltonsr/ldapAuth/main">
+<img alt="GitHub" src="https://img.shields.io/github/license/ruckus-dj/ldapAuth?color=blue">
+<img alt="GitHub release (latest by date including pre-releases)" src="https://img.shields.io/github/v/release/ruckus-dj/ldapAuth?include_prereleases">
+<img alt="GitHub go.mod Go version" src="https://img.shields.io/github/go-mod/go-version/ruckus-dj/ldapAuth">
+<img alt="GitHub issues" src="https://img.shields.io/github/issues/ruckus-dj/ldapAuth">
+<img alt="GitHub last commit (branch)" src="https://img.shields.io/github/last-commit/ruckus-dj/ldapAuth/main">
 </h1>
 
 # Traefik ldapAuth Middleware
+
+Fork of [wiltonsr/ldapAuth](https://github.com/wiltonsr/ldapAuth) for reliable direct Bind under Traefik/Yaegi. [Changelog](CHANGELOG.md) · [Release process](RELEASING.md)
+
+```yaml
+experimental:
+  plugins:
+    ldapAuth:
+      moduleName: github.com/ruckus-dj/ldapAuth
+      version: v0.2.0
+```
+
+Remote loading requires publication in the Traefik catalog. For local testing, use the same module path in `experimental.localPlugins` without a version and mount the release at `/plugins-local/src/github.com/ruckus-dj/ldapAuth`.
+
+`connectTimeoutMs` (3000) covers each dial including implicit TLS. `bindTimeoutMs` (5000) is an absolute socket deadline after connection, shared by StartTLS and subsequent operations on that socket. Zero selects defaults; explicit values must be 1–60000 ms. Multiple servers, search connections and one transient retry can extend total latency. Credentials are checked on each uncached request; use LDAPS with certificate verification. Direct Bind without StartTLS or groups uses a synchronous exchange; other modes still use go-ldap's dispatcher.
+
+Missing or rejected credentials return 401; authorization denial returns 403; backend failures return 503 without a Basic challenge. No upstream HTTP request is retried. Cookie stores are scoped per middleware. Supply a separate strong key per policy if sessions must survive recreation.
 
 This project is an in-progress effort to create an open-source middleware that enables authentication via LDAP in a similar way to [Traefik Enterprise](https://doc.traefik.io/traefik-enterprise/middlewares/ldap/).
 
@@ -105,7 +121,7 @@ The `Operation Mode` detected will be used to perform all subsequent requests.
 
 ### Bind Mode
 
-If no `searchFilter` is specified in its configuration, the middleware runs in the default bind mode, meaning it tries to make a simple bind request to the LDAP server with the credentials provided in the request headers. If the bind succeeds, the middleware forwards the request, otherwise, it returns a 401 Unauthorized status code.
+If no `searchFilter` is specified in its configuration, the middleware runs in the default bind mode, meaning it tries to make a simple bind request to the LDAP server with the credentials provided in the request headers. If the bind succeeds, the middleware forwards the request, otherwise, it returns the status described above.
 
 ### Search Mode
 
@@ -363,7 +379,7 @@ The list of LDAP group DNs that users must be members of to be granted access. I
 
 If set to an empty list, all users with an LDAP account can log in, without performing any group membership checks unless `allowedUsers` is set. In that case, the user must be a part of the `allowedUsers` list.
 
-`allowedGroups` is not supported with labels, because multiple value labels are separated with commas. You must use `toml` or `yaml` configuration file. For more details, check [examples](https://github.com/wiltonsr/ldapAuth/tree/main/examples) page.
+`allowedGroups` is not supported with labels, because multiple value labels are separated with commas. You must use `toml` or `yaml` configuration file. For more details, check [examples](https://github.com/ruckus-dj/ldapAuth/tree/main/examples) page.
 
 ##### `allowedUsers`
 Needs `traefik` >= [`v2.8.2`](https://github.com/traefik/traefik/releases/tag/v2.8.2)
@@ -374,4 +390,4 @@ The list of LDAP user DNs or usernames to be granted access. If a user is in the
 
 If set to an empty list, all users with an LDAP account can log in, unless `allowedGroups` is set. In that case, group membership checks will be performed.
 
-`allowedUsers` is not supported with labels, because multiple value labels are separated with commas. You must use `toml` or `yaml` configuration file. For more details, check [examples](https://github.com/wiltonsr/ldapAuth/tree/main/examples) page.
+`allowedUsers` is not supported with labels, because multiple value labels are separated with commas. You must use `toml` or `yaml` configuration file. For more details, check [examples](https://github.com/ruckus-dj/ldapAuth/tree/main/examples) page.
