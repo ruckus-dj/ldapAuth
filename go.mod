@@ -1,4 +1,4 @@
-module github.com/wiltonsr/ldapAuth
+module github.com/ruckus-dj/ldapAuth
 
 go 1.17
 
@@ -10,6 +10,6 @@ require (
 
 require (
 	github.com/Azure/go-ntlmssp v0.0.0-20220621081337-cb9428e4ac1e // indirect
-	github.com/go-asn1-ber/asn1-ber v1.5.4 // indirect
+	github.com/go-asn1-ber/asn1-ber v1.5.4
 	golang.org/x/crypto v0.17.0 // indirect
 )

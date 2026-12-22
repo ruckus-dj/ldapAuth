@@ -1,7 +1,7 @@
 displayName: ldapAuth
 type: middleware
 
-import: github.com/wiltonsr/ldapAuth
+import: github.com/ruckus-dj/ldapAuth
 
 summary: "An open source Traefik Middleware that enables Authentication via LDAP in a similar way to Traefik Enterprise. \"You shall authenticate to the LDAP to pass\" - Gandalpher, the gopher"
 

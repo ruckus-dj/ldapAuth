@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/gorilla/securecookie"
@@ -30,7 +32,6 @@ const defaultCacheKey = "super-secret-key"
 
 // nolint
 var (
-	store *sessions.CookieStore
 	// LoggerDEBUG level.
 	LoggerDEBUG = log.New(ioutil.Discard, "DEBUG: ldapAuth: ", log.Ldate|log.Ltime|log.Lshortfile)
 	// LoggerINFO level.
@@ -54,6 +55,8 @@ type LdapServerConfig struct {
 
 // Config the plugin configuration.
 type Config struct {
+	ConnectTimeoutMs           int                `json:"connectTimeoutMs,omitempty" yaml:"connectTimeoutMs,omitempty"`
+	BindTimeoutMs              int                `json:"bindTimeoutMs,omitempty" yaml:"bindTimeoutMs,omitempty"`
 	Enabled                    bool               `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	LogLevel                   string             `json:"logLevel,omitempty" yaml:"logLevel,omitempty"`
 	ServerList                 []LdapServerConfig `json:"serverList,omitempty" yaml:"serverList,omitempty"`
@@ -128,6 +131,7 @@ func CreateConfig() *Config {
 
 // LdapAuth Struct plugin.
 type LdapAuth struct {
+	store  *sessions.CookieStore
 	next   http.Handler
 	name   string
 	config *Config
@@ -135,6 +139,15 @@ type LdapAuth struct {
 
 // New created a new LdapAuth plugin.
 func New(ctx context.Context, next http.Handler, config *Config, name string) (http.Handler, error) {
+	if config.ConnectTimeoutMs == 0 {
+		config.ConnectTimeoutMs = 3000
+	}
+	if config.BindTimeoutMs == 0 {
+		config.BindTimeoutMs = 5000
+	}
+	if config.ConnectTimeoutMs < 1 || config.BindTimeoutMs < 1 || config.ConnectTimeoutMs > 60000 || config.BindTimeoutMs > 60000 {
+		return nil, errors.New("LDAP timeouts must be 1..60000 ms")
+	}
 	SetLogger(config.LogLevel)
 
 	LoggerINFO.Printf("Starting %s Middleware...", name)
@@ -169,14 +182,14 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 
 	// if CacheKey is the default value we try to set it from secret
 	if config.CacheKey == defaultCacheKey {
-		cacheKey := getSecret(config.CacheKeyLabel)
-		// we could not retrieve the secret, so we keep the default value
-		if cacheKey != "" {
-			config.CacheKey = cacheKey
-		}
+		// Empty selects a random key scoped to this middleware instance.
+		config.CacheKey = getSecret(config.CacheKeyLabel)
 	}
 
-	logConfigParams(config)
+	redacted := *config
+	redacted.BindPassword = ""
+	redacted.CacheKey = ""
+	logConfigParams(&redacted)
 
 	// Create new session with CacheKey and CacheTimeout.
 	var key []byte
@@ -188,7 +201,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 			return nil, fmt.Errorf("Error generating random key")
 		}
 	}
-	store = sessions.NewCookieStore(key)
+	store := sessions.NewCookieStore(key)
 	store.Options = &sessions.Options{
 		HttpOnly: true,
 		MaxAge:   int(config.CacheTimeout),
@@ -203,6 +216,7 @@ func New(ctx context.Context, next http.Handler, config *Config, name string) (h
 	store.MaxAge(store.Options.MaxAge)
 
 	return &LdapAuth{
+		store:  store,
 		name:   name,
 		next:   next,
 		config: config,
@@ -218,16 +232,16 @@ func (la *LdapAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 
 	var err error
 
-	session, _ := store.Get(req, la.config.CacheCookieName)
-	LoggerDEBUG.Printf("Session details: %v", session)
+	session, _ := la.store.Get(req, la.config.CacheCookieName)
 
 	username, password, ok := req.BasicAuth()
 	username = strings.ToLower(username)
 
-	la.config.Username = username
+	cfg := *la.config
+	cfg.Username = username
 
-	if !ok {
-		err = errors.New("no valid 'Authorization: Basic xxxx' header found in request")
+	if !ok || username == "" || len(password) == 0 {
+		err = errors.New("missing or empty Basic credentials")
 		RequireAuth(rw, req, la.config, err)
 		return
 	}
@@ -250,49 +264,16 @@ func (la *LdapAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 
 	LoggerDEBUG.Println("No session found! Trying to authenticate in LDAP")
 
-	var conn *ldap.Conn = nil
-	var serverInUse LdapServerConfig
-	errStrings := []string{"All servers in ServerList are down"}
-
-	for i, server := range la.config.ServerList {
-		attempt := fmt.Sprintf("Attempt %d/%d", i+1, len(la.config.ServerList))
-		LoggerDEBUG.Printf(attempt)
-
-		if conn, err = Connect(server); err == nil {
-			serverInUse = server
-			break
+	entry, status := authenticate(req.Context(), &cfg, username, password)
+	if status != http.StatusOK {
+		if status == http.StatusUnauthorized {
+			RequireAuth(rw, req, &cfg, errors.New("invalid credentials"))
+		} else {
+			rw.Header().Set("Cache-Control", "no-store")
+			http.Error(rw, http.StatusText(status), status)
 		}
-
-		LoggerERROR.Printf("%v", err)
-		errStrings = append(errStrings, fmt.Sprintf("%s: %v", attempt, err))
-
-		if i == len(la.config.ServerList)-1 {
-			err = fmt.Errorf(strings.Join(errStrings, "\n"))
-			RequireAuth(rw, req, la.config, err)
-			return
-		}
-	}
-
-	isValidUser, entry, err := LdapCheckUser(conn, la.config, serverInUse, username, password)
-
-	if !isValidUser {
-		defer conn.Close()
-		LoggerERROR.Printf("%s", err)
-		LoggerERROR.Printf("Authentication failed")
-		RequireAuth(rw, req, la.config, err)
 		return
 	}
-
-	isAuthorized, err := LdapCheckUserAuthorized(conn, la.config, entry, username)
-	if !isAuthorized {
-		defer conn.Close()
-		LoggerERROR.Printf("%s", err)
-		RequireAuth(rw, req, la.config, err)
-		return
-	}
-
-	defer conn.Close()
-
 	LoggerINFO.Printf("Authentication succeeded")
 
 	// Set user as authenticated.
@@ -304,6 +285,87 @@ func (la *LdapAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 
 	ServeAuthenicated(la, session, rw, req)
 }
+
+// Only transport failures may replay authentication, never rejected credentials.
+func transient(err error) bool {
+	// go-ldap v3.4.4 formats reader failures with %s, losing the cause.
+	if err != nil && (strings.HasPrefix(err.Error(), "unable to read LDAP response packet: ") || strings.HasPrefix(err.Error(), "BindDN Error: unable to read LDAP response packet: ")) {
+		return true
+	}
+	if ldap.IsErrorAnyOf(err, ldap.ErrorNetwork, ldap.LDAPResultBusy, ldap.LDAPResultUnavailable) {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || isNetworkError(err)
+}
+
+func isNetworkError(err error) bool {
+	_, ok := err.(net.Error)
+	return ok
+}
+
+func authenticate(ctx context.Context, cfg *Config, user, password string) (*ldap.Entry, int) {
+	for attempt := 0; attempt < 2; attempt++ {
+		var conn *ldap.Conn
+		var socket net.Conn
+		var server LdapServerConfig
+		var err error
+		for _, server = range cfg.ServerList {
+			if ctx.Err() != nil {
+				return nil, http.StatusServiceUnavailable
+			}
+			if cfg.SearchFilter == "" && len(cfg.AllowedGroups) == 0 && !server.StartTLS {
+				socket, _, _, err = dial(server, cfg)
+			} else {
+				conn, err = connect(server, cfg)
+			}
+			if err == nil {
+				break
+			}
+		}
+		if err == nil && (socket != nil || conn != nil) {
+			var entry *ldap.Entry
+			var bindErr error
+			var valid bool
+			if socket != nil {
+				dn := strings.Trim(fmt.Sprintf("%s=%s,%s", cfg.Attribute, user, cfg.BaseDN), ",")
+				bindErr = simpleBind(socket, dn, password)
+				socket.Close()
+				valid = bindErr == nil
+				entry = ldap.NewEntry(dn, nil)
+			} else {
+				valid, entry, bindErr = LdapCheckUser(conn, cfg, server, user, password)
+			}
+			if valid {
+				allowed, authErr := LdapCheckUserAuthorized(conn, cfg, entry, user)
+				if conn != nil {
+					conn.Close()
+				}
+				if allowed {
+					return entry, http.StatusOK
+				}
+				if authErr == nil {
+					return nil, http.StatusForbidden
+				}
+				err = authErr
+			} else {
+				if conn != nil {
+					conn.Close()
+				}
+				if ldap.IsErrorAnyOf(bindErr, ldap.LDAPResultInvalidCredentials, ldap.LDAPResultInvalidDNSyntax, ldap.LDAPResultNoSuchObject, ldap.ErrorEmptyPassword) || bindErr == errNoUniqueUser {
+					return nil, http.StatusUnauthorized
+				}
+				err = bindErr
+			}
+		}
+		LoggerERROR.Printf("LDAP backend failure (attempt %d, type %T)", attempt+1, err)
+		if !transient(err) {
+			break
+		}
+	}
+	return nil, http.StatusServiceUnavailable
+}
+
+var errNoUniqueUser = errors.New("no unique LDAP user")
 
 func ServeAuthenicated(la *LdapAuth, session *sessions.Session, rw http.ResponseWriter, req *http.Request) {
 	// Sanitize Some Headers Infos.
@@ -356,7 +418,10 @@ func LdapCheckUser(conn *ldap.Conn, config *Config, server LdapServerConfig, use
 
 	// Create a new conn to validate user password. This prevents changing the bind made
 	// previously, then LdapCheckUserAuthorized will use same operation mode
-	_nconn, _ := Connect(server)
+	_nconn, err := connect(server, config)
+	if err != nil {
+		return false, nil, err
+	}
 	defer _nconn.Close()
 
 	// Bind User and password.
@@ -381,14 +446,6 @@ func LdapCheckUserAuthorized(conn *ldap.Conn, config *Config, entry *ldap.Entry,
 	isValidGroups, err := LdapCheckUserGroups(conn, config, entry, username)
 	if isValidGroups {
 		return true, err
-	}
-
-	errMsg := fmt.Sprintf("User '%s' does not match any allowed users nor allowed groups.", username)
-
-	if err != nil {
-		err = fmt.Errorf("%w\n%s", err, errMsg)
-	} else {
-		err = errors.New(errMsg)
 	}
 
 	return false, err
@@ -477,7 +534,7 @@ func LdapCheckUserGroups(conn *ldap.Conn, config *Config, entry *ldap.Entry, use
 		result, err = conn.Search(search)
 
 		if err != nil {
-			LoggerINFO.Printf("%s", err)
+			return false, err
 		}
 
 		// Found one group that user belongs, break loop.
@@ -513,7 +570,10 @@ func RequireAuth(w http.ResponseWriter, req *http.Request, config *Config, err e
 
 // Connect return a LDAP Connection.
 func Connect(config LdapServerConfig) (*ldap.Conn, error) {
-	var conn *ldap.Conn = nil
+	return connect(config, &Config{ConnectTimeoutMs: 3000, BindTimeoutMs: 5000})
+}
+
+func dial(config LdapServerConfig, cfg *Config) (net.Conn, *tls.Config, bool, error) {
 	var certPool *x509.CertPool
 	var err error = nil
 
@@ -524,7 +584,7 @@ func Connect(config LdapServerConfig) (*ldap.Conn, error) {
 
 	u, err := url.Parse(config.URL)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
 
 	host, _, err := net.SplitHostPort(u.Host)
@@ -533,7 +593,7 @@ func Connect(config LdapServerConfig) (*ldap.Conn, error) {
 		host = u.Host
 	}
 
-	address := u.Scheme + "://" + net.JoinHostPort(host, strconv.FormatUint(uint64(config.Port), 10))
+	address := net.JoinHostPort(host, strconv.FormatUint(uint64(config.Port), 10))
 	LoggerDEBUG.Printf("Connect Address: '%s'", address)
 
 	tlsCfg := &tls.Config{
@@ -544,21 +604,38 @@ func Connect(config LdapServerConfig) (*ldap.Conn, error) {
 		MaxVersion:         parseTlsVersion(config.MaxVersionTLS),
 	}
 
-	if u.Scheme == "ldap" && config.StartTLS {
-		conn, err = ldap.DialURL(address)
-		if err == nil {
-			err = conn.StartTLS(tlsCfg)
-		}
-	} else if u.Scheme == "ldaps" {
-		conn, err = ldap.DialURL(address, ldap.DialWithTLSConfig(tlsCfg))
-	} else {
-		conn, err = ldap.DialURL(address)
+	d := &net.Dialer{Timeout: time.Duration(cfg.ConnectTimeoutMs) * time.Millisecond}
+	var socket net.Conn
+	switch u.Scheme {
+	case "ldaps":
+		socket, err = tls.DialWithDialer(d, "tcp", address, tlsCfg)
+	case "ldap":
+		socket, err = d.Dial("tcp", address)
+	default:
+		return nil, nil, false, errors.New("expected ldap or ldaps URL")
 	}
-
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if err = socket.SetDeadline(time.Now().Add(time.Duration(cfg.BindTimeoutMs) * time.Millisecond)); err != nil {
+		socket.Close()
+		return nil, nil, false, err
+	}
+	return socket, tlsCfg, u.Scheme == "ldaps", nil
+}
+func connect(config LdapServerConfig, cfg *Config) (*ldap.Conn, error) {
+	socket, tlsCfg, secure, err := dial(config, cfg)
 	if err != nil {
 		return nil, err
 	}
-
+	conn := ldap.NewConn(socket, secure)
+	conn.Start()
+	if !secure && config.StartTLS {
+		if err = conn.StartTLS(tlsCfg); err != nil {
+			conn.Close()
+			return nil, err
+		}
+	}
 	return conn, nil
 }
 
@@ -604,9 +681,9 @@ func SearchMode(conn *ldap.Conn, config *Config) (*ldap.SearchResult, error) {
 	case len(result.Entries) == 1:
 		return result, nil
 	case len(result.Entries) < 1:
-		return nil, fmt.Errorf("search filter return empty result")
+		return nil, errNoUniqueUser
 	default:
-		return nil, fmt.Errorf(fmt.Sprintf("search filter return multiple entries (%d)", len(result.Entries)))
+		return nil, errNoUniqueUser
 	}
 }
 
@@ -614,7 +691,7 @@ func SearchMode(conn *ldap.Conn, config *Config) (*ldap.SearchResult, error) {
 func ParseSearchFilter(config *Config) (string, error) {
 	filter := config.SearchFilter
 
-	filter = strings.Trim(filter, "\n\t")
+	filter = strings.Trim(filter, "\n	")
 	filter = strings.TrimSpace(filter)
 	filter = strings.Replace(filter, "\\", "", -1)
 
