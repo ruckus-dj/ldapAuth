@@ -1,7 +1,9 @@
 package ldapAuth
 
 import (
+	"bytes"
 	"context"
+	ber "github.com/go-asn1-ber/asn1-ber"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +73,19 @@ func TestNoSharedFallbackKey(t *testing.T) {
 		t.Fatal("expected random session key fallback")
 	}
 }
+func TestRejectMismatchedResponse(t *testing.T) {
+	for _, packet := range [][]byte{
+		{48, 12, 2, 1, 2, 97, 7, 10, 1, 0, 4, 0, 4, 0},  // wrong message ID
+		{48, 12, 2, 1, 1, 101, 7, 10, 1, 0, 4, 0, 4, 0}, // not a BindResponse
+		{48, 11, 2, 1, 1, 97, 6, 10, 0, 4, 0, 4, 0},     // empty result code
+	} {
+		p, err := ber.ReadPacket(bytes.NewReader(packet))
+		if err == nil && bindResult(p) == nil {
+			t.Errorf("accepted malformed response %x", packet)
+		}
+	}
+}
+
 func TestRecovery(t *testing.T)    { bindPeer(t, []int{-1, 0}, nil, 204) }
 func TestDeadline(t *testing.T)    { bindPeer(t, []int{-2, 0}, nil, 204) }
 func TestUnavailable(t *testing.T) { bindPeer(t, []int{-1, -1}, nil, 503) }
